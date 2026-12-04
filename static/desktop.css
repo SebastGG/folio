@@ -660,6 +660,13 @@ header {
 }
 .wl-sektor-anteil { flex-shrink: 0; white-space: nowrap; color: var(--text); letter-spacing: 0; }
 .wl-sektor-anteil .wl-size { font-weight: 400; color: var(--muted); }
+/* Branche als Unterteilung eines Sektors (beide Haken gesetzt): leiser, ohne Versalien,
+   eingerückt bis unter den Sektornamen (Farbpunkt 8 px + 6 px Abstand). */
+.wl-sektor.wl-branche {
+  padding: 6px 4px 3px 18px; border-bottom: 1px dashed var(--border);
+  font-weight: 500; text-transform: none; letter-spacing: 0;
+}
+.wl-branche .wl-sektor-anteil { font-weight: 500; }
 
 /* ── Basket-Verwaltung (Sidebar) ───────────────────────────────────────────── */
 .manage-item {

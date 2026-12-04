@@ -1356,8 +1356,8 @@ function renderWatchlist() {
     var bildlauf = scroller.scrollTop;
     var aktivZeile = null;
     el.innerHTML = '';
-    // Gruppiert nach Sektor, aber Sektoren fehlen noch → holen, danach neu zeichnen
-    if (basketGroupBySector()) _wlSektorenNachladen();
+    // Gruppiert nach Sektor/Branche, aber die fehlen noch → holen, danach neu zeichnen
+    if (basketGruppiert()) _wlSektorenNachladen();
 
     // Index-Zeile: nur wenn für diesen Basket aktiviert
     if (basketShowIndex()) {
@@ -1393,12 +1393,16 @@ function renderWatchlist() {
         if (neuSeit[t] === heute || (autoDatum && neuSeit[t] >= autoDatum)) neuHeute[t] = true;
     });
 
-    // Ticker (alphabetisch, auf Wunsch je Sektor) — dieselbe Reihenfolge nehmen
-    // die Pfeiltasten (watchlistTicker)
-    var gruppen = watchlistGruppen() || [{ sector: null, syms: watchlistTicker(), ohneKopf: true }];
+    // Ticker (alphabetisch, auf Wunsch je Sektor und/oder Branche) — dieselbe
+    // Reihenfolge nehmen die Pfeiltasten (watchlistTicker)
+    var gruppen = watchlistGruppen() || [{ syms: watchlistTicker(), ohneKopf: true }];
     gruppen.forEach(function(g) {
-        if (!g.ohneKopf) el.appendChild(_wlSektorKopf(g, ibkrVals));
-        g.syms.forEach(zeile);
+        if (!g.ohneKopf) el.appendChild(_wlGruppenKopf(g, ibkrVals));
+        if (!g.unter) { g.syms.forEach(zeile); return; }
+        g.unter.forEach(function(u) {
+            el.appendChild(_wlGruppenKopf(u, ibkrVals, true));
+            u.syms.forEach(zeile);
+        });
     });
 
     // Bildlauf zurück; beim Blättern mit den Pfeiltasten die gewählte Zeile ins Bild
@@ -1529,12 +1533,14 @@ function _wlSektorenNachladen() {
 }
 
 /**
- * Überschrift einer Sektor-Gruppe in der Kursliste. Im IBKR-Basket steht rechts
- * der Anteil des Sektors am Depot — die Summe der Einzelanteile darunter, also mit
- * derselben Bezugsgröße (Depot samt Cash) wie die Zeile je Ticker. In den übrigen
- * Baskets gibt es keine Depotanteile; dort steht die Zahl der Werte.
+ * Überschrift einer Sektor- oder Branchen-Gruppe in der Kursliste (watchlistGruppen).
+ * Im IBKR-Basket steht rechts der Anteil am Depot — die Summe der Einzelanteile
+ * darunter, also mit derselben Bezugsgröße (Depot samt Cash) wie die Zeile je
+ * Ticker. In den übrigen Baskets gibt es keine Depotanteile; dort steht die Zahl
+ * der Werte. unter = Branche als Unterteilung eines Sektors: eingerückt, ohne
+ * Farbpunkt (den trägt schon der Sektor darüber).
  */
-function _wlSektorKopf(g, ibkrVals) {
+function _wlGruppenKopf(g, ibkrVals, unter) {
     var summe = 0, bewertet = false;
     if (ibkrVals) g.syms.forEach(function(sym) {
         if (ibkrVals.value[sym] === undefined) return;
@@ -1542,11 +1548,16 @@ function _wlSektorKopf(g, ibkrVals) {
         bewertet = true;
     });
     var anteil = (bewertet && ibkrVals.depot) ? summe / ibkrVals.depot * 100 : null;
+    var istBranche = g.art === 'branche';
+    var name  = istBranche ? g.industry : g.sector;
+    var titel = name
+        ? name + (istBranche && g.sector && !unter ? ' (' + g.sector + ')' : '')
+        : (istBranche ? 'Ohne Branche' : 'Ohne Sektor') + (unter ? '' : ' (ETFs, Indizes, Futures …)');
     var kopf = document.createElement('div');
-    kopf.className = 'wl-sektor';
+    kopf.className = 'wl-sektor' + (unter ? ' wl-branche' : '');
     kopf.innerHTML = '<span class="wl-sektor-name">'
-        + '<i style="background:' + (g.sector ? ibkrSectorColor(g.sector) : 'var(--muted)') + '"></i>'
-        + escHtml(g.sector || 'Ohne Sektor') + '</span>'
+        + (unter ? '' : '<i style="background:' + (g.sector ? ibkrSectorColor(g.sector) : 'var(--muted)') + '"></i>')
+        + escHtml(name || (istBranche ? 'Ohne Branche' : 'Ohne Sektor')) + '</span>'
         + '<span class="wl-sektor-anteil">'
         + (anteil !== null
             ? anteil.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '&nbsp;%'
@@ -1555,7 +1566,7 @@ function _wlSektorKopf(g, ibkrVals) {
             ? '<span class="wl-size"> · ' + Math.round(summe).toLocaleString('de-DE') + '&nbsp;€</span>'
             : '<span class="wl-size">' + g.syms.length + (g.syms.length === 1 ? ' Wert' : ' Werte') + '</span>')
         + '</span>';
-    kopf.title = (g.sector || 'Ohne Sektor (ETFs, Indizes, Futures …)') + ' — ' + g.syms.length
+    kopf.title = titel + ' — ' + g.syms.length
         + (g.syms.length === 1 ? ' Wert' : ' Werte')
         + (anteil !== null ? ', Anteil am Depot' : '');
     return kopf;
@@ -1887,23 +1898,30 @@ function renderManageList() {
         if (!this.checked && currentView === 'index') switchView(Object.keys(WEIGHTS)[0] || 'index');
         renderWatchlist();
     };
-    // Sektor-Gruppierung der Kursliste — in jedem Basket. Fehlende Sektoren holt
-    // renderWatchlist() selbst nach (_wlSektorenNachladen).
+    // Gruppierung der Kursliste nach Sektor und/oder Branche — in jedem Basket.
+    // Fehlende Sektoren und Branchen holt renderWatchlist() selbst nach
+    // (_wlSektorenNachladen). Beide Haken zusammen: Branchen innerhalb der Sektoren.
     if (baskets[currentBasket]) {
-        var grp = document.createElement('label');
-        grp.style.cssText = 'display:flex;align-items:center;gap:6px;font-size:10px;cursor:pointer;margin-top:6px;';
-        grp.title = baskets[currentBasket].ibkrManaged
-            ? 'Kursliste nach Sektor gruppieren; in der Überschrift steht der Anteil des Sektors am Depot'
-            : 'Kursliste nach Sektor gruppieren; in der Überschrift steht die Zahl der Werte';
-        grp.innerHTML = '<input type="checkbox" id="chk-group-sector"'
-            + (baskets[currentBasket].groupBySector ? ' checked' : '') + '>'
-            + 'Nach Sektor gruppieren';
-        grp.querySelector('input').onchange = function() {
-            baskets[currentBasket].groupBySector = this.checked;
+        var rechts = baskets[currentBasket].ibkrManaged
+            ? 'in der Überschrift steht der Anteil am Depot'
+            : 'in der Überschrift steht die Zahl der Werte';
+        header.appendChild(gruppenHaken('chk-group-sector', 'groupBySector', 'Nach Sektor gruppieren',
+            'Kursliste nach Sektor gruppieren; ' + rechts));
+        header.appendChild(gruppenHaken('chk-group-industry', 'groupByIndustry', 'Nach Branche gruppieren',
+            'Kursliste nach Branche gruppieren, zusammen mit „Nach Sektor" innerhalb jedes Sektors; ' + rechts));
+    }
+    function gruppenHaken(id, feld, text, title) {
+        var lbl = document.createElement('label');
+        lbl.style.cssText = 'display:flex;align-items:center;gap:6px;font-size:10px;cursor:pointer;margin-top:6px;';
+        lbl.title = title;
+        lbl.innerHTML = '<input type="checkbox" id="' + id + '"'
+            + (baskets[currentBasket][feld] ? ' checked' : '') + '>' + text;
+        lbl.querySelector('input').onchange = function() {
+            baskets[currentBasket][feld] = this.checked;
             markUnsaved();
             renderWatchlist();
         };
-        header.appendChild(grp);
+        return lbl;
     }
     el.appendChild(header);
     var syms = Object.keys(WEIGHTS);
@@ -4422,11 +4440,11 @@ function ibkrRenderSectorAllocation() {
         + '</div>';
 }
 
-/** Sektoren sind eingetroffen: Positionstabelle und — wenn sie nach Sektor
-    gruppiert ist — auch die Kursliste neu zeichnen. */
+/** Sektoren (samt Branchen) sind eingetroffen: Positionstabelle und — wenn sie nach
+    Sektor oder Branche gruppiert ist — auch die Kursliste neu zeichnen. */
 function _ibkrSektorenDa() {
     ibkrRenderTable();
-    if (basketGroupBySector()) renderWatchlist();
+    if (basketGruppiert()) renderWatchlist();
 }
 
 async function ibkrSync() {

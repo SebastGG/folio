@@ -2072,29 +2072,81 @@ function basketGroupBySector() {
     return !!(b && b.groupBySector);
 }
 
+/** Haken „Nach Branche gruppieren" — allein je Branche, mit dem Sektor-Haken als
+    Unterteilung innerhalb jedes Sektors. */
+function basketGroupByIndustry() {
+    var b = baskets[currentBasket];
+    return !!(b && b.groupByIndustry);
+}
+
+/** Wird die Kursliste überhaupt gruppiert (Sektor und/oder Branche)? */
+function basketGruppiert() {
+    return basketGroupBySector() || basketGroupByIndustry();
+}
+
 /**
- * Kursliste nach Sektor gruppiert: [{ sector, syms }], Sektoren A→Z, darin die
- * Ticker A→Z. Werte ohne Sektor (ETFs, Futures) bilden die letzte Gruppe mit
- * sector = null. Liefert null, wenn nicht gruppiert wird — auch solange noch
- * kein einziger Sektor bekannt ist (die Sektoren treffen nach dem Start erst
- * nach den Positionen ein): eine Liste mit der einzigen Überschrift
- * „Ohne Sektor" wäre bloß irreführend.
+ * Kursliste gruppiert, je nach den beiden Haken in der Verwaltung:
+ *   nur Sektor   → [{ art: 'sektor',  sector, syms }]
+ *   nur Branche  → [{ art: 'branche', industry, sector, syms }]
+ *   beide        → [{ art: 'sektor',  sector, syms, unter: [{ art: 'branche', industry, sector, syms }] }]
+ * Namen A→Z, darin die Ticker A→Z. Werte ohne Sektor bzw. Branche (ETFs, Indizes,
+ * Futures) bilden jeweils die letzte Gruppe mit sector/industry = null; die Gruppe
+ * „Ohne Sektor" wird nicht weiter unterteilt. Bei Unterteilung stehen die syms eines
+ * Sektors in der Reihenfolge der Branchen darunter — so folgen die Pfeiltasten
+ * (watchlistTicker) genau der angezeigten Liste.
+ * Liefert null, wenn nicht gruppiert wird — auch solange noch kein einziger Sektor
+ * (bzw. keine Branche) bekannt ist (sie treffen nach dem Start erst nach den
+ * Positionen ein): eine Liste mit der einzigen Überschrift „Ohne Sektor" wäre bloß
+ * irreführend.
  */
 function watchlistGruppen() {
-    if (!basketGroupBySector()) return null;
+    var nachSektor = basketGroupBySector(), nachBranche = basketGroupByIndustry();
+    if (!nachSektor && !nachBranche) return null;
+    var syms = Object.keys(WEIGHTS).sort();
+    function branche(sym) { return ibkrIndustries[sym]; }
+
+    if (!nachSektor) {
+        var br = _wlTeilen(syms, branche);
+        if (!br.bekannt) return null;
+        return br.gruppen.map(function(g) {
+            // Eine Branche gehört zu genau einem Sektor — der gibt die Farbe.
+            return { art: 'branche', industry: g.name,
+                     sector: g.name ? (ibkrSectors[g.syms[0]] || null) : null, syms: g.syms };
+        });
+    }
+
+    var sek = _wlTeilen(syms, function(sym) { return ibkrSectors[sym]; });
+    if (!sek.bekannt) return null;
+    return sek.gruppen.map(function(g) {
+        var gruppe = { art: 'sektor', sector: g.name, syms: g.syms };
+        if (nachBranche && g.name) {
+            gruppe.unter = _wlTeilen(g.syms, branche).gruppen.map(function(u) {
+                return { art: 'branche', industry: u.name, sector: g.name, syms: u.syms };
+            });
+            gruppe.syms = gruppe.unter.reduce(function(alle, u) { return alle.concat(u.syms); }, []);
+        }
+        return gruppe;
+    });
+}
+
+/**
+ * syms (schon A→Z) nach schluessel(sym) aufteilen: { gruppen: [{ name, syms }], bekannt }.
+ * Gruppen nach Namen A→Z (ohne Groß/Klein), Werte ohne Schlüssel als letzte Gruppe
+ * mit name = null; bekannt = ob überhaupt ein Wert einen Schlüssel hatte.
+ */
+function _wlTeilen(syms, schluessel) {
     var nach = {}, ohne = [];
-    Object.keys(WEIGHTS).sort().forEach(function(sym) {
-        var sec = ibkrSectors[sym];
-        if (sec) (nach[sec] = nach[sec] || []).push(sym);
-        else     ohne.push(sym);
+    syms.forEach(function(sym) {
+        var k = schluessel(sym);
+        if (k) (nach[k] = nach[k] || []).push(sym);
+        else   ohne.push(sym);
     });
     var namen = Object.keys(nach).sort(function(a, b) {
         return a.localeCompare(b, undefined, { sensitivity: 'base' });
     });
-    if (!namen.length) return null;
-    var gruppen = namen.map(function(sec) { return { sector: sec, syms: nach[sec] }; });
-    if (ohne.length) gruppen.push({ sector: null, syms: ohne });
-    return gruppen;
+    var gruppen = namen.map(function(n) { return { name: n, syms: nach[n] }; });
+    if (ohne.length) gruppen.push({ name: null, syms: ohne });
+    return { gruppen: gruppen, bekannt: namen.length > 0 };
 }
 
 function navigateWatchlist(dir) {
